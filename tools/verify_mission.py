@@ -24,6 +24,7 @@ class Verification(Node):
         super().__init__('verify_warehouse_mission')
         self.started = None
         self.finished = None
+        self.failure = None
         self.cart = None
         self.robot = None
         self.obstacle = None
@@ -51,6 +52,8 @@ class Verification(Node):
                 self.started = state['sim_time']
             if phase == 'DOCKED':
                 self.finished = state['sim_time']
+            if phase in ('FAILED', 'CANCELED'):
+                self.failure = state['detail']
 
     def track_cart(self, message):
         if message.transforms:
@@ -86,8 +89,7 @@ class Verification(Node):
         if not predicate():
             raise RuntimeError('Истекло время ожидания данных проверки')
 
-    def run(self):
-        self.spin_until(lambda: self.client.server_is_ready() and self.cart and self.robot, 45)
+    def dispatch(self):
         accepted = self.client.send_goal_async(Deliver.Goal(cargo_id=3, destination='B'))
         self.spin_until(accepted.done, 10)
         if not accepted.result().accepted:
@@ -97,6 +99,16 @@ class Verification(Node):
         reply = result.result()
         if reply.status != GoalStatus.STATUS_SUCCEEDED:
             raise RuntimeError(reply.result.message)
+
+    def run(self, observe=False):
+        self.spin_until(lambda: self.client.server_is_ready() and self.cart and self.robot, 45)
+        if observe:
+            print('Ожидание команды доставки груза № 03 в зону B.', flush=True)
+            self.spin_until(lambda: self.finished is not None or self.failure, 300)
+            if self.failure:
+                raise RuntimeError(self.failure)
+        else:
+            self.dispatch()
         self.spin_until(lambda: self.finished and
                         self.battery == BatteryState.POWER_SUPPLY_STATUS_CHARGING, 6)
         route_at_obstacle = []
@@ -110,9 +122,9 @@ class Verification(Node):
             'obstacle_bypassed': ('AISLE_OBSTACLE' in self.phases and self.obstacle is not None
                                  and math.dist(self.obstacle, (6.70, -2.39)) < .07 and bool(route_at_obstacle)
                                  and min(route_at_obstacle) > .71),
-            'cargo_set_down_in_b': reply.result.delivered and abs(self.cart[2]) < .025
+            'cargo_set_down_in_b': 'DELIVERED' in self.phases and abs(self.cart[2]) < .025
             and math.dist(self.cart[:2], (10.15, -2.36)) < .22,
-            'robot_back_and_charging': reply.result.docked and math.hypot(*self.robot) < .22,
+            'robot_back_and_charging': 'DOCKED' in self.phases and math.hypot(*self.robot) < .22,
         }
         return {
             'pass': all(checks.values()),
@@ -129,12 +141,13 @@ class Verification(Node):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--observe', action='store_true', help='проверить команду, отправленную из другого терминала')
     parser.add_argument('report', type=Path)
     args = parser.parse_args()
     rclpy.init()
     node = Verification()
     try:
-        report = node.run()
+        report = node.run(observe=args.observe)
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
         print(json.dumps(report, indent=2))

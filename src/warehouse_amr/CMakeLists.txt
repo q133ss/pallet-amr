@@ -16,6 +16,7 @@ target_link_libraries(warehouse_latch PRIVATE gz-sim::gz-sim gz-plugin::register
 install(TARGETS warehouse_latch LIBRARY DESTINATION lib)
 install(DIRECTORY config launch rviz urdf DESTINATION share/${PROJECT_NAME})
 install(FILES scripts/scene.py DESTINATION share/${PROJECT_NAME})
+install(FILES scripts/command_intent.py DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS scripts/dispatcher scripts/deliver scripts/record_demo DESTINATION lib/${PROJECT_NAME})
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()

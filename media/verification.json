@@ -8,18 +8,18 @@
     "cargo_set_down_in_b": true,
     "robot_back_and_charging": true
   },
-  "elapsed_sim_s": 117.72,
-  "max_carrier_lift_m": 0.147,
+  "elapsed_sim_s": 118.14,
+  "max_carrier_lift_m": 0.146,
   "loaded_footprint_m2": 1.225,
-  "min_lateral_offset_at_obstacle_m": 1.286,
+  "min_lateral_offset_at_obstacle_m": 1.256,
   "final_carrier_xyz_m": [
-    9.984,
-    -2.313,
+    9.999,
+    -2.306,
     -0.0
   ],
   "final_robot_xy_m": [
-    0.12,
-    -0.02
+    0.13,
+    0.013
   ],
   "phases": [
     "TO_PICKUP",

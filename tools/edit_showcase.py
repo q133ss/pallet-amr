@@ -37,7 +37,8 @@ PHASES = {
     'DOCKING': (5, 'Робот стыкуется с зарядкой', 'Станция 01'),
     'DOCKED': (5, 'Робот на зарядке', 'Коробка № 3 доставлена в зону B'),
 }
-COMMAND = "ros2 run warehouse_amr deliver 'Доставь коробку №3 в зону B'"
+COMMAND = "ros2 run warehouse_amr deliver 'Забери третью коробку и оставь её в зоне B'"
+TERMINAL_SECONDS = 4.0
 
 
 @lru_cache(maxsize=None)
@@ -172,7 +173,7 @@ def cover(image, directory):
     painter.rectangle((63, 117, 129, 123), fill=MINT)
     painter.text((62, 153), 'СКЛАДСКОЙ', font=font(62, 'bold'), fill=WHITE)
     painter.text((62, 222), 'РОБОТ', font=font(77, 'bold'), fill=WHITE)
-    painter.text((67, 352), 'Подъём и доставка грузов', font=font(25), fill=WHITE)
+    painter.text((67, 352), 'Команды через локальный ИИ', font=font(25), fill=WHITE)
     painter.text((67, 404), 'ROS 2 Jazzy  /  Gazebo Harmonic', font=font(15, 'mono'), fill=MINT)
     base.convert('RGB').save(directory / 'cover.jpg', quality=94, optimize=True)
     return base.convert('RGB')
@@ -186,20 +187,21 @@ def terminal(frame, seconds):
     draw.text((58, 39), 'СКЛАДСКОЙ РОБОТ', font=font(24, 'bold'), fill=WHITE)
     draw.rounded_rectangle((47, 489, 1233, 675), radius=16, fill=INK, outline='#577185', width=2)
     draw.text((76, 512), 'Терминал', fill=PALE, font=font(20, 'bold'))
+    draw.text((1205, 512), 'Локальная модель Qwen3', fill=PALE, font=font(18), anchor='ra')
     draw.line((76, 551, 1205, 551), fill='#32485a', width=1)
-    typed = COMMAND[:max(0, int((seconds - .20) * 29))]
-    accepted = seconds > 2.45
+    typed = COMMAND[:max(0, int((seconds - .20) * 34))]
+    accepted = seconds > .42 + len(COMMAND) / 34
     draw.text((77, 572), '$', fill=MINT, font=font(23, 'mono'))
     draw.text((108, 572), typed, fill=WHITE, font=font(23, 'mono'))
     if not accepted and (not typed or len(typed) < len(COMMAND) or int(seconds * 6) % 2 == 0):
         cursor = 108 + draw.textlength(typed, font=font(23, 'mono'))
         draw.rectangle((cursor + 3, 575, cursor + 12, 598), fill=MINT)
     if accepted:
-        draw.text((77, 627), 'Задание принято. Робот едет за грузом.', fill=MINT, font=font(20))
+        draw.text((77, 627), 'ИИ распознал: груз № 03 → зона B.', fill=MINT, font=font(20))
     return background.convert('RGB')
 
 
-def command_preview(playlist, paint, output):
+def command_preview(playlist, paint, initial_frame, output):
     # Короткий монтаж оставляет в кадре старт с базы, подъём и объезд.
     shots = {
         'TO_PICKUP': (0.0, 7.0, 2.5),
@@ -217,16 +219,9 @@ def command_preview(playlist, paint, output):
         '[a]palettegen=max_colors=164[p];[b][p]paletteuse=dither=bayer:bayer_scale=4',
         '-loop', '0', str(output),
     ]
-    dock = playlist[0]
-    capture = cv2.VideoCapture(str(dock[0]))
-    capture.set(cv2.CAP_PROP_POS_FRAMES, dock[1])
-    ok, frame = capture.read()
-    capture.release()
-    if not ok:
-        raise RuntimeError('Не удалось прочитать кадр с зарядной станции')
     with subprocess.Popen(ffmpeg, stdin=subprocess.PIPE) as writer:
-        for index in range(round(3.2 * rate)):
-            writer.stdin.write(terminal(frame, index / rate).tobytes())
+        for index in range(round(TERMINAL_SECONDS * rate)):
+            writer.stdin.write(terminal(initial_frame, index / rate).tobytes())
         for filename, first, last, _, state, base_index in playlist:
             if state['phase'] not in shots:
                 continue
@@ -266,6 +261,13 @@ def main():
     obstacle = next(item['sim_time'] for item in phases if item['phase'] == 'AISLE_OBSTACLE')
     start = next(item['sim_time'] for item in phases if item['phase'] == 'TO_PICKUP')
     playlist = list(clips(phases, args.capture))
+    dock = playlist[0]
+    cap = cv2.VideoCapture(str(dock[0]))
+    cap.set(cv2.CAP_PROP_POS_FRAMES, dock[1])
+    ok, initial_frame = cap.read()
+    cap.release()
+    if not ok:
+        raise RuntimeError('Не удалось прочитать кадр с зарядной станции')
     lifted = next(clip for clip in playlist if clip[4]['phase'] == 'CARGO_SECURED')
     cap = cv2.VideoCapture(str(lifted[0]))
     cap.set(cv2.CAP_PROP_POS_FRAMES, lifted[1] + min(12, lifted[2] - lifted[1] - 1))
@@ -282,7 +284,7 @@ def main():
         route = plans[plan_index][1] if plan_index >= 0 and state['phase'] == 'IN_TRANSIT' else []
         return overlay(frame, state, max(0, now - start), route, tracked, now >= obstacle)
 
-    command_preview(playlist, paint, args.output / 'demo.gif')
+    command_preview(playlist, paint, initial_frame, args.output / 'demo.gif')
 
     ffmpeg = [
         'ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
@@ -293,6 +295,8 @@ def main():
     with subprocess.Popen(ffmpeg, stdin=subprocess.PIPE) as writer:
         for _ in range(round(1.75 * FPS)):
             writer.stdin.write(slate.tobytes())
+        for index in range(round(TERMINAL_SECONDS * FPS)):
+            writer.stdin.write(terminal(initial_frame, index / FPS).tobytes())
         for filename, first, last, speed, state, base_index in playlist:
             print(f"{PHASES[state['phase']][1]} — {last - first} кадр., ×{speed}", flush=True)
             cap = cv2.VideoCapture(str(filename))

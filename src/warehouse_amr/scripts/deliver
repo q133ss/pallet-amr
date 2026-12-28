@@ -10,19 +10,25 @@ from action_msgs.msg import GoalStatus
 from rclpy.action import ActionClient
 from rclpy.node import Node
 
+from command_intent import interpret
 from warehouse_amr.action import Deliver
 
 
 def parse():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', nargs='+', help='3 B или «Доставь коробку №3 в зону B»')
-    args = parser.parse_args()
-    text = ' '.join(args.command).strip('«»')
+    parser.add_argument('command', nargs='+', help='3 B или свободная фраза о доставке')
+    parser.add_argument('--llm', action='store_true', help='передать фразу локальной модели')
+    parser.add_argument('--preview', action='store_true', help='показать распознанное задание без запуска робота')
+    return parser.parse_args()
+
+
+def resolve(text, force_llm):
     match = re.fullmatch(r'(?:доставь\s+(?:коробку|груз)\s*№?\s*)?([1-3])'
                          r'\s+(?:в\s+зону\s+)?([BCВС])\s*[.!]?', text, re.IGNORECASE)
-    if not match:
-        parser.error('Укажите 3 B или «Доставь коробку №3 в зону B»')
-    return int(match[1]), match[2].upper().translate(str.maketrans('ВС', 'BC'))
+    if match and not force_llm:
+        return int(match[1]), match[2].upper().translate(str.maketrans('ВС', 'BC')), 'Задание'
+    cargo, zone = interpret(text)
+    return cargo, zone, 'ИИ распознал'
 
 
 def run(node, cargo, zone):
@@ -68,7 +74,15 @@ def run(node, cargo, zone):
 
 
 def main():
-    cargo, zone = parse()
+    args = parse()
+    try:
+        cargo, zone, source = resolve(' '.join(args.command).strip('«»'), args.llm)
+    except (RuntimeError, ValueError) as error:
+        print(error, flush=True)
+        return 1
+    print(f'{source}: груз № {cargo:02} → зона {zone}.', flush=True)
+    if args.preview:
+        return 0
     rclpy.init()
     node = Node('warehouse_command')
     try:
