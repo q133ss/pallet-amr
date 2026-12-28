@@ -1,0 +1,15 @@
+- {gz_topic_name: /clock, ros_topic_name: /clock, gz_type_name: gz.msgs.Clock, ros_type_name: rosgraph_msgs/msg/Clock, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/scan, ros_topic_name: /warehouse/scan_raw, gz_type_name: gz.msgs.LaserScan, ros_type_name: sensor_msgs/msg/LaserScan, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/imu, ros_topic_name: /imu/data, gz_type_name: gz.msgs.IMU, ros_type_name: sensor_msgs/msg/Imu, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/rgb, ros_topic_name: /camera/image_raw, gz_type_name: gz.msgs.Image, ros_type_name: sensor_msgs/msg/Image, direction: GZ_TO_ROS, lazy: true}
+- {gz_topic_name: /amr/rgb_info, ros_topic_name: /camera/camera_info, gz_type_name: gz.msgs.CameraInfo, ros_type_name: sensor_msgs/msg/CameraInfo, direction: GZ_TO_ROS, lazy: true}
+- {gz_topic_name: /warehouse/lift/command, ros_topic_name: /warehouse/lift/command, gz_type_name: gz.msgs.Double, ros_type_name: std_msgs/msg/Float64, direction: ROS_TO_GZ}
+- {gz_topic_name: /warehouse/lift/state, ros_topic_name: /warehouse/lift/joints, gz_type_name: gz.msgs.Model, ros_type_name: sensor_msgs/msg/JointState, direction: GZ_TO_ROS}
+- {gz_topic_name: /warehouse/latch/command, ros_topic_name: /warehouse/latch/command, gz_type_name: gz.msgs.StringMsg, ros_type_name: std_msgs/msg/String, direction: ROS_TO_GZ}
+- {gz_topic_name: /warehouse/latch/state, ros_topic_name: /warehouse/latch/state, gz_type_name: gz.msgs.StringMsg, ros_type_name: std_msgs/msg/String, direction: GZ_TO_ROS}
+- {gz_topic_name: /model/carrier/pose, ros_topic_name: /warehouse/truth/robot, gz_type_name: gz.msgs.Pose_V, ros_type_name: tf2_msgs/msg/TFMessage, direction: GZ_TO_ROS}
+- {gz_topic_name: /model/cart_1/pose, ros_topic_name: /warehouse/truth/cart_1, gz_type_name: gz.msgs.Pose_V, ros_type_name: tf2_msgs/msg/TFMessage, direction: GZ_TO_ROS}
+- {gz_topic_name: /model/cart_2/pose, ros_topic_name: /warehouse/truth/cart_2, gz_type_name: gz.msgs.Pose_V, ros_type_name: tf2_msgs/msg/TFMessage, direction: GZ_TO_ROS}
+- {gz_topic_name: /model/cart_3/pose, ros_topic_name: /warehouse/truth/cart_3, gz_type_name: gz.msgs.Pose_V, ros_type_name: tf2_msgs/msg/TFMessage, direction: GZ_TO_ROS}
+- {gz_topic_name: /model/unexpected_cart/pose, ros_topic_name: /warehouse/truth/obstacle, gz_type_name: gz.msgs.Pose_V, ros_type_name: tf2_msgs/msg/TFMessage, direction: GZ_TO_ROS}
+- {service_name: /world/warehouse/create, ros_type_name: ros_gz_interfaces/srv/SpawnEntity, gz_req_type_name: gz.msgs.EntityFactory, gz_rep_type_name: gz.msgs.Boolean}

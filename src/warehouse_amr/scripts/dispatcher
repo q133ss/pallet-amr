@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""ROS 2 action server for warehouse jobs, visual docking, and load handling."""
+
+import importlib.util
+import json
+import math
+
+import cv2
+import numpy as np
+import rclpy
+from action_msgs.msg import GoalStatus
+from ament_index_python.packages import get_package_share_directory
+from cv_bridge import CvBridge
+from geometry_msgs.msg import Point32, Polygon, PoseStamped, TwistStamped
+from lifecycle_msgs.srv import GetState
+from nav2_msgs.action import NavigateToPose
+from nav2_msgs.msg import SpeedLimit
+from nav2_msgs.srv import ClearEntireCostmap
+from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.task import Future
+from rclpy.time import Time
+from ros_gz_interfaces.srv import SpawnEntity
+from sensor_msgs.msg import BatteryState, CameraInfo, Image, JointState, LaserScan
+from std_msgs.msg import Float64, String
+from tf2_msgs.msg import TFMessage
+from tf2_ros import Buffer, TransformException, TransformListener
+from warehouse_amr.action import Deliver
+
+
+spec = importlib.util.spec_from_file_location(
+    'warehouse_scene', get_package_share_directory('warehouse_amr') + '/scene.py')
+scene = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(scene)
+
+EMPTY = ((.275, .230), (.275, -.230), (-.309, -.230), (-.309, .230))
+LOAD_CORNERS = ((.578, .496), (.578, -.496), (-.578, -.496), (-.578, .496))
+LOCK_HEIGHT = .015
+CARRY_HEIGHT = .157
+DOCK_APPROACH = (.84, 0.0, 0.0)
+
+
+def angle(value):
+    return math.atan2(math.sin(value), math.cos(value))
+
+
+def rotation(q):
+    x, y, z, w = q.x, q.y, q.z, q.w
+    return np.array([[1 - 2 * (y*y + z*z), 2 * (x*y - z*w), 2 * (x*z + y*w)],
+                     [2 * (x*y + z*w), 1 - 2 * (x*x + z*z), 2 * (y*z - x*w)],
+                     [2 * (x*z - y*w), 2 * (y*z + x*w), 1 - 2 * (x*x + y*y)]])
+
+
+def behind(pose, distance):
+    x, y, yaw = pose
+    return (x - distance * math.cos(yaw), y - distance * math.sin(yaw), yaw)
+
+
+def rotate(x, y, yaw):
+    return x * math.cos(yaw) - y * math.sin(yaw), x * math.sin(yaw) + y * math.cos(yaw)
+
+
+class Canceled(RuntimeError):
+    pass
+
+
+class Dispatcher(Node):
+    def __init__(self):
+        super().__init__('warehouse_dispatcher')
+        self.declare_parameter('accept_jobs', True)
+        self.group = ReentrantCallbackGroup()
+        self.buffer = Buffer()
+        self.tf = TransformListener(self.buffer, self)
+        self.nav = ActionClient(self, NavigateToPose, '/navigate_to_pose', callback_group=self.group)
+        self.nav_state = self.create_client(GetState, '/bt_navigator/get_state', callback_group=self.group)
+        self.clear_costmaps = [
+            self.create_client(ClearEntireCostmap, f'/{name}_costmap/clear_entirely_{name}_costmap',
+                               callback_group=self.group)
+            for name in ('local', 'global')
+        ]
+        self.spawn = self.create_client(SpawnEntity, '/world/warehouse/create', callback_group=self.group)
+        self.server = ActionServer(
+            self, Deliver, '/warehouse/deliver', self.execute, goal_callback=self.accept,
+            cancel_callback=lambda _: CancelResponse.ACCEPT, handle_accepted_callback=self.enqueue,
+            callback_group=self.group)
+        retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.status = self.create_publisher(String, '/warehouse/status', retained)
+        self.nav_target = self.create_publisher(PoseStamped, '/warehouse/goal', retained)
+        self.battery_out = self.create_publisher(BatteryState, '/warehouse/battery', retained)
+        self.loaded_pub = self.create_publisher(String, '/warehouse/load', retained)
+        self.commands = self.create_publisher(TwistStamped, '/cmd_vel_smoothed', 10)
+        self.lift_out = self.create_publisher(Float64, '/warehouse/lift/command', 10)
+        self.latch_out = self.create_publisher(String, '/warehouse/latch/command', 10)
+        self.joint_out = self.create_publisher(JointState, '/joint_states', 10)
+        self.speed_limit = self.create_publisher(SpeedLimit, '/speed_limit', 10)
+        self.scan_out = self.create_publisher(LaserScan, '/scan', qos_profile_sensor_data)
+        self.footprints = [
+            self.create_publisher(Polygon, f'/{name}_costmap/footprint', 10)
+            for name in ('local', 'global')
+        ]
+        self.create_subscription(LaserScan, '/warehouse/scan_raw', self.scan, qos_profile_sensor_data)
+        self.create_subscription(JointState, '/warehouse/lift/joints', self.on_lift, 10)
+        self.create_subscription(String, '/warehouse/latch/state', self.on_latch, 10)
+        self.create_subscription(CameraInfo, '/camera/camera_info', self.on_camera_info,
+                                 qos_profile_sensor_data)
+        self.create_subscription(Image, '/camera/image_raw', self.camera, qos_profile_sensor_data)
+        for cargo in scene.CARTS:
+            self.create_subscription(TFMessage, f'/warehouse/truth/cart_{cargo}',
+                                     lambda msg, tag=cargo: self.on_truth(tag, msg), 10)
+        self.queue = []
+        self.locations = scene.CARTS.copy()
+        self.truth = {}
+        self.lift_height = None
+        self.latch_reply = ''
+        self.camera_info = None
+        self.detect = None
+        self.sight = None
+        self.converter = CvBridge()
+        self.aruco = cv2.aruco.ArucoDetector(scene.dictionary()) if hasattr(cv2.aruco, 'ArucoDetector') else None
+        self.loaded = 0
+        self.load_transform = None
+        self.fault = ''
+        self.docked = True
+        self.charge = .86
+        self.declare_parameter('demo_obstacle', False)
+        self.barrier_enabled = self.get_parameter('demo_obstacle').value
+        self.obstacle_present = False
+        self.create_timer(.5, self.telemetry)
+        self.phase('DOCKED', 'Робот на зарядке и ждёт задания')
+
+    def seconds(self):
+        return self.get_clock().now().nanoseconds / 1e9
+
+    async def pause(self, seconds=.10):
+        result = Future(executor=self.executor)
+        timer = self.create_timer(seconds, lambda: result.set_result(None) if not result.done() else None,
+                                  callback_group=self.group)
+        try:
+            await result
+        finally:
+            self.destroy_timer(timer)
+
+    async def wait(self, test, timeout, message, goal=None):
+        until = self.seconds() + timeout
+        while not test():
+            if goal is not None and goal.is_cancel_requested:
+                raise Canceled('Задание отменено')
+            if self.seconds() >= until:
+                raise RuntimeError(message)
+            await self.pause()
+
+    def phase(self, phase, detail, goal=None):
+        cargo = goal.request.cargo_id if goal else 0
+        zone = goal.request.destination.upper() if goal else ''
+        status = {'phase': phase, 'detail': detail, 'cargo': cargo, 'zone': zone,
+                  'sim_time': round(self.seconds(), 3)}
+        self.status.publish(String(data=json.dumps(status, ensure_ascii=False)))
+        self.get_logger().info(f'{phase:14} {detail}')
+        if goal:
+            goal.publish_feedback(Deliver.Feedback(phase=phase, queue_ahead=0, detail=detail))
+
+    def telemetry(self):
+        self.charge = min(.99, self.charge + .001) if self.docked else max(0.0, self.charge - .00018)
+        self.battery_out.publish(BatteryState(
+            percentage=self.charge, voltage=24.0 + 2.0 * self.charge, present=True,
+            current=1.5 if self.docked else -2.0,
+            power_supply_status=(BatteryState.POWER_SUPPLY_STATUS_CHARGING if self.docked
+                                 else BatteryState.POWER_SUPPLY_STATUS_DISCHARGING)))
+        self.loaded_pub.publish(String(data=str(self.loaded)))
+        outline = EMPTY
+        if self.load_transform is not None:
+            dx, dy, yaw = self.load_transform
+            outline = [(x + dx, y + dy) for x, y in (rotate(i, j, yaw) for i, j in LOAD_CORNERS)]
+        footprint = Polygon(points=[Point32(x=x, y=y) for x, y in outline])
+        for publisher in self.footprints:
+            publisher.publish(footprint)
+        self.speed_limit.publish(SpeedLimit(speed_limit=.40 if self.loaded else 0.0))
+
+    def scan(self, message):
+        if self.load_transform is not None:
+            # Mask only returns on the four known legs. NaN preserves occluded space.
+            dx, dy, yaw = self.load_transform
+            ranges = np.asarray(message.ranges, dtype=np.float32).copy()
+            bearings = message.angle_min + np.arange(ranges.size) * message.angle_increment
+            indices = np.flatnonzero(np.isfinite(ranges))
+            x = -.055 + ranges[indices] * np.cos(bearings[indices]) - dx
+            y = ranges[indices] * np.sin(bearings[indices]) - dy
+            load_x, load_y = rotate(x, y, -yaw)
+            on_leg = (abs(abs(load_x) - .413) < .053) & (abs(abs(load_y) - .407) < .052)
+            ranges[indices[on_leg]] = np.nan
+            message.ranges = ranges.tolist()
+        self.scan_out.publish(message)
+
+    def on_lift(self, message):
+        if 'deck_lift_joint' in message.name:
+            self.lift_height = message.position[message.name.index('deck_lift_joint')]
+            self.joint_out.publish(message)
+
+    def on_latch(self, message):
+        self.latch_reply = message.data
+
+    def on_camera_info(self, message):
+        self.camera_info = message
+
+    def on_truth(self, cargo, message):
+        if message.transforms:
+            p = message.transforms[0].transform.translation
+            self.truth[cargo] = (p.x, p.y, p.z)
+
+    def camera(self, message):
+        if self.detect is None or self.camera_info is None:
+            return
+        gray = self.converter.imgmsg_to_cv2(message, desired_encoding='mono8')
+        if self.aruco:
+            corners, ids, _ = self.aruco.detectMarkers(gray)
+        else:
+            corners, ids, _ = cv2.aruco.detectMarkers(gray, scene.dictionary())
+        if ids is None or self.detect not in ids:
+            return
+        index = int(np.flatnonzero(ids.ravel() == self.detect)[0])
+        half = scene.TAG_SIZE * .5
+        points = np.array([[-half, half, 0], [half, half, 0], [half, -half, 0], [-half, -half, 0]],
+                          dtype=np.float64)
+        info = self.camera_info
+        good, rvec, tvec = cv2.solvePnP(
+            points, corners[index].reshape(4, 2), np.array(info.k).reshape(3, 3),
+            np.asarray(info.d), flags=cv2.SOLVEPNP_IPPE_SQUARE)
+        if not good:
+            return
+        try:
+            transform = self.buffer.lookup_transform(
+                'odom', 'camera_optical_frame', Time.from_msg(message.header.stamp)).transform
+        except TransformException:
+            try:
+                transform = self.buffer.lookup_transform('odom', 'camera_optical_frame', Time()).transform
+            except TransformException:
+                return
+        camera_rotation = rotation(transform.rotation)
+        origin = np.array([transform.translation.x, transform.translation.y, transform.translation.z])
+        center = origin + camera_rotation @ tvec.ravel()
+        heading = -(camera_rotation @ cv2.Rodrigues(rvec)[0])[:, 2]
+        yaw = math.atan2(heading[1], heading[0])
+        if np.linalg.norm(tvec) < .24 or np.linalg.norm(heading[:2]) < .75:
+            return
+        # The marker is on the approach-facing rim, 54 cm from the carrier center.
+        center[:2] += scene.TAG_OFFSET * np.array([math.cos(yaw), math.sin(yaw)])
+        self.sight = float(center[0]), float(center[1]), yaw
+
+    def pose(self, frame):
+        try:
+            transform = self.buffer.lookup_transform(frame, 'base_footprint', Time()).transform
+        except TransformException:
+            return None
+        matrix = rotation(transform.rotation)
+        return transform.translation.x, transform.translation.y, math.atan2(matrix[1, 0], matrix[0, 0])
+
+    def accept(self, request):
+        if (not self.get_parameter('accept_jobs').value or self.fault or
+                request.cargo_id not in self.locations or request.destination.upper() not in scene.ZONES or
+                len(self.queue) >= 8):
+            return GoalResponse.REJECT
+        return GoalResponse.ACCEPT
+
+    def enqueue(self, goal):
+        self.queue.append(goal)
+        goal.execute()
+
+    async def execute(self, goal):
+        result = Deliver.Result()
+        cargo = goal.request.cargo_id
+        destination = goal.request.destination.upper()
+        tried_motion = False
+        try:
+            while self.queue[0] is not goal:
+                if goal.is_cancel_requested:
+                    raise Canceled('Задание снято с очереди')
+                goal.publish_feedback(Deliver.Feedback(phase='QUEUED', queue_ahead=self.queue.index(goal),
+                                                        detail='Задание в очереди'))
+                await self.pause(.75)
+            if goal.is_cancel_requested:
+                raise Canceled('Задание снято с очереди')
+            if self.fault:
+                raise RuntimeError(self.fault)
+            target = scene.ZONES[destination]
+            if any(site == target for site in self.locations.values()):
+                raise RuntimeError(f'Зона {destination} занята')
+            await self.ready(goal)
+            tried_motion = True
+            self.docked = False
+            await self.pickup(cargo, goal)
+            await self.delivery(cargo, destination, goal)
+            result.delivered = True
+            await self.back_out(goal, .73)
+            self.phase('RETURNING', 'Робот возвращается на зарядную станцию', goal)
+            await self.refresh_costmaps(goal)
+            await self.navigate(DOCK_APPROACH, goal)
+            await self.verify_dock(goal)
+            self.docked = True
+            result.docked = True
+            result.message = f'Груз № {cargo:02} доставлен в зону {destination}. Робот на зарядке.'
+            self.phase('DOCKED', result.message, goal)
+            goal.succeed()
+        except Canceled as error:
+            result.message = str(error)
+            if tried_motion:
+                self.phase('CANCELED', result.message, goal)
+            goal.canceled()
+        except RuntimeError as error:
+            result.message = str(error)
+            self.phase('FAILED', result.message, goal)
+            goal.abort()
+        finally:
+            self.detect = None
+            if tried_motion:
+                self.velocity()
+                if self.loaded or self.latch_reply.startswith('locked:'):
+                    self.fault = 'Робот удерживает груз. Проверьте тележку и перезапустите симуляцию.'
+                else:
+                    self.lift_out.publish(Float64(data=0.0))
+            self.queue.remove(goal)
+        return result
+
+    async def ready(self, goal):
+        await self.wait(lambda: self.nav_state.service_is_ready() and self.pose('map') is not None
+                        and self.lift_height is not None, 25.0, 'Навигация или подъёмник недоступны', goal)
+        deadline = self.seconds() + 10.0
+        while self.seconds() < deadline:
+            future = self.nav_state.call_async(GetState.Request())
+            await self.wait(future.done, 4.0, 'Nav2 не ответил на запрос состояния', goal)
+            if future.result().current_state.label == 'active':
+                return
+            await self.pause(.4)
+        raise RuntimeError('Не удалось запустить Nav2')
+
+    async def navigate(self, pose, goal):
+        await self.wait(self.nav.server_is_ready, 8.0, 'Сервер действий Nav2 недоступен', goal)
+        target = PoseStamped()
+        target.header.frame_id = 'map'
+        target.header.stamp = self.get_clock().now().to_msg()
+        target.pose.position.x, target.pose.position.y, yaw = pose
+        target.pose.orientation.z = math.sin(yaw * .5)
+        target.pose.orientation.w = math.cos(yaw * .5)
+        self.nav_target.publish(target)
+        pending = self.nav.send_goal_async(NavigateToPose.Goal(pose=target))
+        await self.wait(pending.done, 8.0, 'Nav2 не ответил на запрос')
+        handle = pending.result()
+        if not handle.accepted:
+            raise RuntimeError('Nav2 отклонил цель')
+        result = handle.get_result_async()
+        try:
+            await self.wait(result.done, 108.0, 'Истекло время навигации', goal)
+        except RuntimeError:
+            cancellation = handle.cancel_goal_async()
+            await self.wait(cancellation.done, 5.0, 'Nav2 не ответил на запрос отмены')
+            await self.wait(result.done, 8.0, 'Nav2 не остановился после отмены')
+            raise
+        if result.result().status != GoalStatus.STATUS_SUCCEEDED:
+            nav_result = result.result().result
+            raise RuntimeError(f'Цель ({pose[0]:.1f}, {pose[1]:.1f}) не достигнута, код Nav2 {nav_result.error_code}')
+        await self.pause(.66)
+
+    async def pickup(self, cargo, goal):
+        self.phase('TO_PICKUP', f'Робот едет за грузом № {cargo:02}', goal)
+        await self.navigate(behind(self.locations[cargo], 1.34), goal)
+        self.phase('IDENTIFYING', 'Камера ищет метку тележки', goal)
+        self.sight = None
+        self.detect = cargo
+        await self.wait(lambda: self.sight is not None, 8.0, f'Камера не нашла тележку № {cargo:02}', goal)
+        await self.pause(.45)
+        target = self.sight
+        self.detect = None
+        self.phase('ALIGNING', f'Тележка № {cargo:02} найдена. Робот заезжает под груз.', goal)
+        # Correct the lateral offset before entering the narrow pocket.
+        await self.precision(behind(target, .78), goal, forward_only=False)
+        await self.precision(behind(target, -.035), goal, tolerance=.027)
+        self.phase('LIFTING', f'Робот фиксирует и поднимает тележку № {cargo:02}', goal)
+        await self.set_lift(LOCK_HEIGHT, goal)
+        self.load_transform = await self.lock_carrier(cargo, goal)
+        self.loaded = cargo
+        self.telemetry()
+        await self.set_lift(CARRY_HEIGHT, goal)
+        await self.wait(lambda: self.truth.get(cargo, (0, 0, 0))[2] > .09, 4.0,
+                        'Подъёмник сработал, но тележка не оторвалась от пола', goal)
+        self.phase('CARGO_SECURED', f'Груз № {cargo:02} поднят. Габариты в Nav2 обновлены.', goal)
+        await self.pause(.9)
+        await self.back_out(goal, .75)
+
+    async def delivery(self, cargo, destination, goal):
+        target = scene.ZONES[destination]
+        if self.barrier_enabled and not self.obstacle_present:
+            await self.insert_obstacle(goal)
+        self.phase('IN_TRANSIT', f'Робот везёт груз в зону {destination}', goal)
+        dx, dy, yaw_offset = self.load_transform
+        heading = angle(target[2] - yaw_offset)
+        x, y = rotate(dx, dy, heading)
+        placement = (target[0] - x, target[1] - y, heading)
+        await self.navigate(placement, goal)
+        self.phase('POSITIONING', f'Робот выравнивает тележку в зоне {destination}', goal)
+        await self.precision(placement, goal, forward_only=False, frame='map')
+        position = self.truth.get(cargo)
+        if position is None or math.dist(position[:2], target[:2]) > .22:
+            raise RuntimeError(f'Тележка вне зоны {destination}. Груз остаётся на фиксаторе.')
+        self.phase('UNLOADING', f'Робот опускает груз в зоне {destination}', goal)
+        await self.set_lift(LOCK_HEIGHT, goal)
+        state = await self.latch('release')
+        if state != 'released':
+            raise RuntimeError(f'Не удалось открыть фиксатор. Ответ Gazebo: {state}')
+        self.loaded = 0
+        self.load_transform = None
+        self.telemetry()
+        await self.set_lift(0.0, None)
+        await self.wait(lambda: self.cart_in_bay(cargo, target), 5.0,
+                        'После разгрузки тележка не зафиксирована на полу в зоне доставки')
+        self.locations[cargo] = target
+        self.phase('DELIVERED', f'Груз № {cargo:02} доставлен в зону {destination}', goal)
+        await self.pause(.7)
+
+    def cart_in_bay(self, cargo, target):
+        cargo_pose = self.truth.get(cargo)
+        return (cargo_pose is not None and abs(cargo_pose[2]) < .025 and
+                math.dist(cargo_pose[:2], target[:2]) < .22)
+
+    async def insert_obstacle(self, goal):
+        await self.wait(self.spawn.service_is_ready, 4.0, 'Сервис добавления объектов Gazebo недоступен', goal)
+        request = SpawnEntity.Request()
+        request.entity_factory.name = 'unexpected_cart'
+        request.entity_factory.sdf = scene.obstacle_sdf()
+        request.entity_factory.pose.position.x, request.entity_factory.pose.position.y = scene.BARRIER[:2]
+        request.entity_factory.pose.orientation.w = 1.0
+        future = self.spawn.call_async(request)
+        await self.wait(future.done, 6.0, 'Gazebo не ответил на запрос добавления препятствия', goal)
+        if not future.result().success:
+            raise RuntimeError('Gazebo отклонил добавление препятствия')
+        self.obstacle_present = True
+        self.phase('AISLE_OBSTACLE', 'Служебная тележка перегородила проход', goal)
+        await self.pause(.85)
+
+    async def set_lift(self, height, goal):
+        if self.lift_height is None:
+            raise RuntimeError('Нет данных о положении подъёмника')
+        initial = self.lift_height
+        steps = max(1, math.ceil(abs(height - initial) / .012))
+        for i in range(1, steps):
+            if goal is not None and goal.is_cancel_requested:
+                raise Canceled('Задание отменено')
+            self.lift_out.publish(Float64(data=initial + (height - initial) * i / steps))
+            await self.pause(.13)
+        self.lift_out.publish(Float64(data=height))
+        await self.wait(lambda: self.lift_height is not None and abs(self.lift_height - height) < .007,
+                        9.0, f'Подъёмник не достиг высоты {height:.3f} м, положение {self.lift_height}', goal)
+        await self.pause(.35)
+
+    async def lock_carrier(self, cargo, goal):
+        for attempt in range(3):
+            if goal.is_cancel_requested:
+                raise Canceled('Задание отменено')
+            state = await self.latch(str(cargo))
+            if state.startswith(f'locked:{cargo}:'):
+                return tuple(float(value) for value in state.split(':')[2:])
+            pose = self.pose('odom')
+            if pose is None or state not in ('short', 'deep') or attempt == 2:
+                raise RuntimeError(f'Не удалось закрыть фиксатор. Ответ Gazebo: {state}')
+            adjustment = -.08 if state == 'short' else .08
+            await self.precision(behind(pose, adjustment), goal, forward_only=False, tolerance=.019)
+
+    async def latch(self, command):
+        self.latch_reply = ''
+        self.latch_out.publish(String(data=command))
+        # Resolve the mechanical outcome before honoring cancellation.
+        await self.wait(lambda: bool(self.latch_reply), 4.0, 'Нет ответа от фиксатора Gazebo')
+        return self.latch_reply
+
+    def velocity(self, linear=0.0, angular=0.0):
+        cmd = TwistStamped()
+        cmd.header.frame_id = 'base_footprint'
+        cmd.header.stamp = self.get_clock().now().to_msg()
+        cmd.twist.linear.x = linear
+        cmd.twist.angular.z = angular
+        self.commands.publish(cmd)
+
+    async def precision(self, target, goal, forward_only=True, frame='odom', tolerance=.042):
+        deadline = self.seconds() + 36.0
+        try:
+            while self.seconds() < deadline:
+                if goal.is_cancel_requested:
+                    raise Canceled('Задание отменено')
+                current = self.pose(frame)
+                if current is None:
+                    raise RuntimeError(f'При стыковке пропало положение в системе {frame}')
+                dx, dy = target[0] - current[0], target[1] - current[1]
+                distance = math.hypot(dx, dy)
+                final_heading = angle(target[2] - current[2])
+                if distance < tolerance and abs(final_heading) < .049:
+                    return
+                steer = angle(math.atan2(dy, dx) - current[2])
+                if distance < tolerance:
+                    self.velocity(0.0, max(-.48, min(.48, 2.3 * final_heading)))
+                else:
+                    direction = 1.0
+                    if not forward_only and abs(steer) > math.pi / 2:
+                        direction = -1.0
+                        steer = angle(steer + math.pi)
+                    linear = min(.17, max(.055, distance * .72)) * max(0.0, math.cos(steer)) ** 4
+                    self.velocity(direction * linear, max(-.64, min(.64, 1.9 * steer)))
+                await self.pause(.06)
+            raise RuntimeError(f'Истекло время точного подъезда. Положение {self.pose(frame)}, цель {target}')
+        finally:
+            self.velocity()
+            await self.pause(.3)
+
+    async def back_out(self, goal, distance):
+        start = self.pose('odom')
+        if start is None:
+            raise RuntimeError('Одометрия недоступна для выезда задним ходом')
+        await self.precision(behind(start, distance), goal, forward_only=False)
+
+    async def verify_dock(self, goal):
+        self.phase('DOCKING', 'Робот выравнивается на зарядной станции', goal)
+        await self.precision(scene.SPAWN, goal, forward_only=False, frame='map')
+
+    async def refresh_costmaps(self, goal):
+        # The moved carrier can leave stale returns from an earlier sensor viewpoint.
+        for client in self.clear_costmaps:
+            await self.wait(client.service_is_ready, 5.0, 'Сервис очистки карты препятствий недоступен', goal)
+        requests = [client.call_async(ClearEntireCostmap.Request()) for client in self.clear_costmaps]
+        await self.wait(lambda: all(request.done() for request in requests), 4.0,
+                        'Истекло время очистки карты препятствий', goal)
+        await self.pause(.65)
+
+
+def main():
+    rclpy.init()
+    node = Dispatcher()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

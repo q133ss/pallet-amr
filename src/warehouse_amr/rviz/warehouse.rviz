@@ -1,0 +1,128 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Отображение
+  - Class: nav2_rviz_plugins/Navigation 2
+    Name: Навигация
+  - Class: rviz_common/Views
+    Name: Виды
+Visualization Manager:
+  Class: ''
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Сетка
+      Enabled: false
+      Plane Cell Count: 24
+    - Class: rviz_default_plugins/Map
+      Name: Карта склада
+      Enabled: true
+      Alpha: 0.88
+      Topic:
+        Value: /map
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/Map
+      Name: Глобальная карта препятствий
+      Enabled: false
+      Alpha: 0.45
+      Color Scheme: costmap
+      Topic:
+        Value: /global_costmap/costmap
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/Map
+      Name: Локальная карта препятствий
+      Enabled: true
+      Alpha: 0.38
+      Color Scheme: costmap
+      Topic:
+        Value: /local_costmap/costmap
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/RobotModel
+      Name: Робот с подъёмником
+      Enabled: true
+      Description Topic:
+        Value: /robot_description
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/LaserScan
+      Name: Лидар 360°
+      Enabled: true
+      Size (m): 0.042
+      Size (Pixels): 3
+      Style: Points
+      Color Transformer: FlatColor
+      Color: 246; 135; 58
+      Topic:
+        Value: /scan
+        Reliability Policy: Best Effort
+    - Class: rviz_default_plugins/Path
+      Name: Глобальный маршрут
+      Enabled: true
+      Color: 67; 216; 171
+      Line Style: Billboards
+      Line Width: 0.055
+      Topic:
+        Value: /plan
+    - Class: rviz_default_plugins/Path
+      Name: Локальная траектория
+      Enabled: true
+      Color: 66; 167; 243
+      Line Style: Billboards
+      Line Width: 0.042
+      Topic:
+        Value: /local_plan
+    - Class: rviz_default_plugins/Pose
+      Name: Цель диспетчера
+      Enabled: true
+      Color: 255; 208; 80
+      Topic:
+        Value: /warehouse/goal
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/Pose
+      Name: Цель из RViz
+      Enabled: true
+      Color: 255; 208; 80
+      Topic:
+        Value: /goal_pose
+    - Class: rviz_default_plugins/Polygon
+      Name: Контур робота
+      Enabled: true
+      Color: 94; 232; 191
+      Topic:
+        Value: /local_costmap/published_footprint
+    - Class: rviz_default_plugins/TF
+      Name: Дерево TF
+      Enabled: false
+      Show Names: true
+      Show Arrows: true
+      Marker Scale: 0.22
+    - Class: rviz_default_plugins/Image
+      Name: Передняя камера
+      Enabled: false
+      Topic:
+        Value: /camera/image_raw
+        Reliability Policy: Best Effort
+  Enabled: true
+  Global Options:
+    Background Color: 30; 38; 44
+    Fixed Frame: map
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic:
+        Value: /initialpose
+    - Class: nav2_rviz_plugins/GoalTool
+      Topic:
+        Value: /goal_pose
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Вид сверху
+      Angle: 0
+      Scale: 65
+      X: 4.9
+      Y: 0.0
+Window Geometry:
+  Width: 1440
+  Height: 900

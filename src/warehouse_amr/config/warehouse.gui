@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<window>
+  <width>1440</width><height>900</height>
+</window>
+<plugin filename="MinimalScene" name="Склад">
+  <gz-gui>
+    <title>Склад</title>
+    <property type="bool" key="showTitleBar">false</property>
+    <property type="string" key="state">docked</property>
+  </gz-gui>
+  <engine>ogre2</engine>
+  <scene>scene</scene>
+  <camera_pose>1.85 -7.0 6.35 0 0.70 1.12</camera_pose>
+</plugin>
+<plugin filename="GzSceneManager" name="Сцена" />
+<plugin filename="InteractiveViewControl" name="Управление видом" />
+<plugin filename="CameraTracking" name="Камера" />

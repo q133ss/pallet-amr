@@ -1,0 +1,29 @@
+controller_manager:
+  ros__parameters:
+    use_sim_time: true
+    update_rate: 50
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    drive_controller:
+      type: diff_drive_controller/DiffDriveController
+
+drive_controller:
+  ros__parameters:
+    use_sim_time: true
+    left_wheel_names: [left_wheel_joint]
+    right_wheel_names: [right_wheel_joint]
+    wheel_separation: 0.402
+    wheel_radius: 0.085
+    odom_frame_id: odom
+    base_frame_id: base_footprint
+    enable_odom_tf: false
+    position_feedback: true
+    open_loop: false
+    publish_rate: 40.0
+    cmd_vel_timeout: 0.45
+    pose_covariance_diagonal: [0.02, 0.02, 0.1, 0.1, 0.1, 0.03]
+    twist_covariance_diagonal: [0.008, 0.015, 0.1, 0.1, 0.1, 0.025]
+    linear.x.max_velocity: 0.55
+    linear.x.min_velocity: -0.22
+    angular.z.max_velocity: 1.35
+    angular.z.min_velocity: -1.35

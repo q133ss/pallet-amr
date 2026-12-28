@@ -1,0 +1,10 @@
+int32 cargo_id
+string destination
+---
+bool delivered
+bool docked
+string message
+---
+string phase
+uint32 queue_ahead
+string detail

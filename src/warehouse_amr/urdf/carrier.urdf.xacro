@@ -1,0 +1,302 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="carrier">
+  <xacro:arg name="controllers" default=""/>
+  <xacro:arg name="camera" default="true"/>
+  <xacro:property name="radius" value="0.085"/>
+  <xacro:property name="track" value="0.402"/>
+  <xacro:property name="body" value="0.92 0.28 0.075 1"/>
+  <xacro:property name="dark" value="0.045 0.066 0.079 1"/>
+  <xacro:property name="rubber" value="0.02 0.024 0.027 1"/>
+  <xacro:property name="teal" value="0.09 0.67 0.80 1"/>
+  <xacro:property name="lime" value="0.42 0.91 0.94 1"/>
+  <xacro:property name="metal" value="0.43 0.49 0.52 1"/>
+
+  <xacro:macro name="box_visual" params="name size xyz color yaw:=0">
+    <visual name="${name}">
+      <origin xyz="${xyz}" rpy="0 0 ${yaw}"/>
+      <geometry><box size="${size}"/></geometry>
+      <material name="${name}"><color rgba="${color}"/></material>
+    </visual>
+  </xacro:macro>
+  <xacro:macro name="cylinder_visual" params="name radius length xyz rpy color">
+    <visual name="${name}">
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+      <geometry><cylinder radius="${radius}" length="${length}"/></geometry>
+      <material name="${name}"><color rgba="${color}"/></material>
+    </visual>
+  </xacro:macro>
+
+  <link name="base_footprint"/>
+  <joint name="footprint_joint" type="fixed">
+    <parent link="base_footprint"/><child link="base_link"/>
+    <origin xyz="0 0 ${radius}"/>
+  </joint>
+  <link name="base_link">
+    <inertial>
+      <origin xyz="-0.035 0 0.045"/>
+      <mass value="12.0"/>
+      <inertia ixx="0.17" ixy="0" ixz="0" iyy="0.34" iyz="0" izz="0.44"/>
+    </inertial>
+    <collision name="chassis">
+      <origin xyz="-0.025 0 0.071"/>
+      <geometry><box size="0.55 0.365 0.22"/></geometry>
+    </collision>
+
+    <xacro:box_visual name="undertray" size="0.55 0.371 0.051" xyz="-0.025 0 0.007" color="${dark}"/>
+    <xacro:box_visual name="upper_shell" size="0.48 0.367 0.124" xyz="-0.018 0 0.111" color="${body}"/>
+    <xacro:box_visual name="front_fascia" size="0.039 0.352 0.112" xyz="0.23 0 0.108" color="${dark}"/>
+    <xacro:box_visual name="rear_fascia" size="0.039 0.352 0.105" xyz="-0.276 0 0.099" color="${teal}"/>
+    <xacro:box_visual name="top_inset" size="0.31 0.282 0.012" xyz="-0.028 0 0.178" color="${metal}"/>
+    <xacro:box_visual name="deck" size="0.282 0.25 0.013" xyz="-0.03 0 0.186" color="${dark}"/>
+    <xacro:box_visual name="front_lightbar" size="0.009 0.225 0.011" xyz="0.254 0 0.138" color="${teal}"/>
+    <xacro:box_visual name="bumper" size="0.02 0.30 0.037" xyz="0.256 0 0.068" color="${rubber}"/>
+    <xacro:box_visual name="rear_lightbar" size="0.009 0.233 0.011" xyz="-0.299 0 0.137" color="${lime}"/>
+    <xacro:box_visual name="left_rail" size="0.38 0.012 0.025" xyz="-0.025 0.188 0.115" color="${teal}"/>
+    <xacro:box_visual name="right_rail" size="0.38 0.012 0.025" xyz="-0.025 -0.188 0.115" color="${teal}"/>
+    <xacro:box_visual name="side_panel_left" size="0.28 0.008 0.065" xyz="0.015 0.188 0.092" color="${dark}"/>
+    <xacro:box_visual name="side_panel_right" size="0.28 0.008 0.065" xyz="0.015 -0.188 0.092" color="${dark}"/>
+    <xacro:box_visual name="trim_left" size="0.178 0.009 0.015" xyz="0.022 0.194 0.097" color="${lime}"/>
+    <xacro:box_visual name="trim_right" size="0.178 0.009 0.015" xyz="0.022 -0.194 0.097" color="${lime}"/>
+    <xacro:box_visual name="left_deck_stripe" size="0.24 0.012 0.003" xyz="-0.025 0.142 0.182" color="${teal}"/>
+    <xacro:box_visual name="right_deck_stripe" size="0.24 0.012 0.003" xyz="-0.025 -0.142 0.182" color="${teal}"/>
+    <xacro:box_visual name="bumper_mark_left" size="0.01 0.044 0.012" xyz="0.268 0.094 0.070" color="${lime}"/>
+    <xacro:box_visual name="bumper_mark_right" size="0.01 0.044 0.012" xyz="0.268 -0.094 0.070" color="${lime}"/>
+    <xacro:cylinder_visual name="status_beacon_base" radius="0.024" length="0.012"
+                           xyz="-0.183 0.115 0.179" rpy="0 0 0" color="${dark}"/>
+    <xacro:cylinder_visual name="estop" radius="0.016" length="0.014"
+                           xyz="-0.183 -0.115 0.191" rpy="0 0 0" color="0.74 0.12 0.09 1"/>
+  </link>
+
+  <!-- Kept as its own link so Gazebo does not lump the visual into base_footprint and
+       status_beacon can address it by the stable name "status_beacon". -->
+  <link name="status_beacon_link">
+    <inertial>
+      <mass value="0.001"/>
+      <inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/>
+    </inertial>
+    <xacro:cylinder_visual name="status_beacon" radius="0.018" length="0.018"
+                           xyz="0 0 0" rpy="0 0 0" color="${lime}"/>
+  </link>
+  <joint name="status_beacon_joint" type="fixed">
+    <parent link="base_link"/><child link="status_beacon_link"/>
+    <origin xyz="-0.183 0.115 0.193"/>
+  </joint>
+  <gazebo reference="status_beacon_joint">
+    <preserveFixedJoint>true</preserveFixedJoint>
+  </gazebo>
+
+  <xacro:macro name="wheel" params="side sign">
+    <link name="${side}_wheel">
+      <inertial>
+        <mass value="0.58"/>
+        <inertia ixx="0.0012" ixy="0" ixz="0" iyy="0.0021" iyz="0" izz="0.0012"/>
+      </inertial>
+      <collision>
+        <origin rpy="1.57079632679 0 0"/>
+        <geometry><cylinder radius="${radius}" length="0.046"/></geometry>
+      </collision>
+      <xacro:cylinder_visual name="${side}_tire" radius="${radius}" length="0.046"
+                             xyz="0 0 0" rpy="1.57079632679 0 0" color="${rubber}"/>
+      <xacro:cylinder_visual name="${side}_rim" radius="0.059" length="0.006"
+                             xyz="0 ${sign * 0.024} 0" rpy="1.57079632679 0 0" color="${metal}"/>
+      <xacro:cylinder_visual name="${side}_hub" radius="0.026" length="0.018"
+                             xyz="0 ${sign * 0.026} 0" rpy="1.57079632679 0 0" color="${teal}"/>
+      <xacro:box_visual name="${side}_index" size="0.018 0.003 0.009"
+                        xyz="0.044 ${sign * 0.028} 0" color="${lime}"/>
+    </link>
+    <joint name="${side}_wheel_joint" type="continuous">
+      <parent link="base_link"/><child link="${side}_wheel"/>
+      <origin xyz="0 ${sign * track / 2} 0"/>
+      <axis xyz="0 1 0"/>
+      <dynamics damping="0.02"/>
+    </joint>
+    <gazebo reference="${side}_wheel">
+      <mu1>1.3</mu1><mu2>1.15</mu2>
+      <sensor name="${side}_wheel_contacts" type="contact">
+        <topic>/amr/contacts/${side}</topic><always_on>true</always_on><update_rate>50</update_rate>
+        <contact><collision>${side}_wheel_collision</collision></contact>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+  <xacro:wheel side="left" sign="1"/>
+  <xacro:wheel side="right" sign="-1"/>
+
+  <xacro:macro name="caster" params="end x">
+  <link name="${end}_caster_fork">
+    <inertial>
+      <mass value="0.12"/>
+      <inertia ixx="0.0001" ixy="0" ixz="0" iyy="0.0001" iyz="0" izz="0.0001"/>
+    </inertial>
+    <xacro:box_visual name="fork" size="0.052 0.053 0.034" xyz="-0.021 0 -0.007" color="${metal}"/>
+  </link>
+  <joint name="${end}_caster_swivel_joint" type="continuous">
+    <parent link="base_link"/><child link="${end}_caster_fork"/>
+    <origin xyz="${x} 0 -0.024"/><axis xyz="0 0 1"/><dynamics damping="0.012"/>
+  </joint>
+  <link name="${end}_caster_wheel">
+    <inertial>
+      <mass value="0.10"/>
+      <inertia ixx="0.00006" ixy="0" ixz="0" iyy="0.00008" iyz="0" izz="0.00006"/>
+    </inertial>
+    <collision>
+      <origin rpy="1.57079632679 0 0"/>
+      <geometry><cylinder radius="0.037" length="0.024"/></geometry>
+    </collision>
+    <xacro:cylinder_visual name="${end}_caster_tire" radius="0.037" length="0.024"
+                           xyz="0 0 0" rpy="1.57079632679 0 0" color="${rubber}"/>
+  </link>
+  <joint name="${end}_caster_wheel_joint" type="continuous">
+    <parent link="${end}_caster_fork"/><child link="${end}_caster_wheel"/>
+    <origin xyz="-0.028 0 -0.024"/><axis xyz="0 1 0"/><dynamics damping="0.002"/>
+  </joint>
+  <gazebo reference="${end}_caster_wheel">
+    <mu1>0.35</mu1><mu2>0.35</mu2>
+    <sensor name="${end}_caster_contacts" type="contact">
+      <topic>/amr/contacts/${end}_caster</topic><always_on>true</always_on><update_rate>30</update_rate>
+      <contact><collision>${end}_caster_wheel_collision</collision></contact>
+    </sensor>
+  </gazebo>
+  </xacro:macro>
+  <xacro:caster end="front" x="0.235"/>
+  <xacro:caster end="rear" x="-0.228"/>
+  <gazebo reference="base_link"><selfCollide>false</selfCollide></gazebo>
+  <gazebo reference="base_footprint">
+    <sensor name="chassis_contacts" type="contact">
+      <topic>/amr/contacts/chassis</topic><always_on>true</always_on><update_rate>50</update_rate>
+      <contact><collision>base_footprint_fixed_joint_lump__chassis_collision</collision></contact>
+    </sensor>
+  </gazebo>
+
+  <link name="lidar_link">
+    <xacro:cylinder_visual name="lidar_pedestal" radius="0.036" length="0.038"
+                           xyz="0 0 -0.027" rpy="0 0 0" color="${metal}"/>
+    <xacro:cylinder_visual name="lidar_ring" radius="0.044" length="0.019"
+                           xyz="0 0 0" rpy="0 0 0" color="${dark}"/>
+    <xacro:cylinder_visual name="lidar_cap" radius="0.042" length="0.009"
+                           xyz="0 0 0.013" rpy="0 0 0" color="${teal}"/>
+  </link>
+  <joint name="lidar_joint" type="fixed">
+    <parent link="base_link"/><child link="lidar_link"/><origin xyz="-0.055 0 0.215"/>
+  </joint>
+  <gazebo reference="lidar_link">
+    <sensor name="lidar" type="gpu_lidar">
+      <topic>/amr/scan</topic><gz_frame_id>lidar_link</gz_frame_id>
+      <always_on>true</always_on><update_rate>12</update_rate><visualize>false</visualize>
+      <lidar>
+        <scan><horizontal><samples>720</samples><resolution>1</resolution>
+          <min_angle>-3.14159265359</min_angle><max_angle>3.14159265359</max_angle>
+        </horizontal></scan>
+        <range><min>0.09</min><max>8.5</max><resolution>0.01</resolution></range>
+      </lidar>
+    </sensor>
+  </gazebo>
+
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/><child link="imu_link"/><origin xyz="0 0 0.07"/>
+  </joint>
+  <gazebo reference="imu_link">
+    <sensor name="imu" type="imu">
+      <topic>/amr/imu</topic><gz_frame_id>imu_link</gz_frame_id>
+      <always_on>true</always_on><update_rate>50</update_rate>
+    </sensor>
+  </gazebo>
+
+  <link name="camera_link">
+    <xacro:box_visual name="camera_housing" size="0.044 0.112 0.044"
+                      xyz="-0.022 0 0" color="${dark}"/>
+    <xacro:cylinder_visual name="camera_lens" radius="0.017" length="0.008"
+                           xyz="0.002 0 0" rpy="0 1.57079632679 0" color="${metal}"/>
+    <xacro:cylinder_visual name="camera_glass" radius="0.012" length="0.004"
+                           xyz="0.007 0 0" rpy="0 1.57079632679 0" color="0.045 0.19 0.28 1"/>
+  </link>
+  <joint name="camera_joint" type="fixed">
+    <parent link="base_link"/><child link="camera_link"/><origin xyz="0.263 0 0.172" rpy="0 -0.23 0"/>
+  </joint>
+  <link name="camera_optical_frame"/>
+  <joint name="camera_optical_joint" type="fixed">
+    <parent link="camera_link"/><child link="camera_optical_frame"/>
+    <origin rpy="-1.57079632679 0 -1.57079632679"/>
+  </joint>
+  <xacro:if value="$(arg camera)">
+    <gazebo reference="camera_link">
+      <sensor name="rgb" type="camera">
+        <topic>/amr/rgb</topic><gz_frame_id>camera_optical_frame</gz_frame_id>
+      <always_on>true</always_on><update_rate>12</update_rate>
+        <camera>
+          <camera_info_topic>/amr/rgb_info</camera_info_topic>
+          <optical_frame_id>camera_optical_frame</optical_frame_id>
+          <horizontal_fov>1.22</horizontal_fov>
+          <image><width>640</width><height>360</height><format>R8G8B8</format></image>
+          <clip><near>0.08</near><far>18.0</far></clip>
+        </camera>
+      </sensor>
+    </gazebo>
+  </xacro:if>
+
+  <link name="lift">
+    <inertial>
+      <mass value="2.1"/>
+      <inertia ixx="0.019" ixy="0" ixz="0" iyy="0.045" iyz="0" izz="0.061"/>
+    </inertial>
+    <collision name="lift_plate">
+      <geometry><box size="0.473 0.348 0.036"/></geometry>
+    </collision>
+    <xacro:box_visual name="lift_plate" size="0.473 0.348 0.036" xyz="0 0 0" color="${dark}"/>
+    <xacro:box_visual name="deck_guide_left" size="0.39 0.024 0.008" xyz="0 0.149 0.019" color="${metal}"/>
+    <xacro:box_visual name="deck_guide_right" size="0.39 0.024 0.008" xyz="0 -0.149 0.019" color="${metal}"/>
+    <xacro:box_visual name="lift_edge" size="0.018 0.263 0.022" xyz="0.228 0 -0.003" color="${teal}"/>
+    <xacro:cylinder_visual name="lift_rod_left" radius="0.022" length="0.229"
+                           xyz="-0.055 0.059 -0.117" rpy="0 0 0" color="${metal}"/>
+    <xacro:cylinder_visual name="lift_rod_right" radius="0.022" length="0.229"
+                           xyz="-0.055 -0.059 -0.117" rpy="0 0 0" color="${metal}"/>
+  </link>
+  <joint name="deck_lift_joint" type="prismatic">
+    <parent link="base_link"/><child link="lift"/>
+    <origin xyz="0 0 0.244"/><axis xyz="0 0 1"/>
+    <limit lower="0" upper="0.17" effort="310" velocity="0.19"/>
+    <dynamics damping="4.0"/>
+  </joint>
+
+  <ros2_control name="GazeboSystem" type="system">
+    <hardware><plugin>gz_ros2_control/GazeboSimSystem</plugin></hardware>
+    <xacro:macro name="wheel_interfaces" params="name">
+      <joint name="${name}_wheel_joint">
+        <command_interface name="velocity">
+          <param name="min">-12.0</param><param name="max">12.0</param>
+        </command_interface>
+        <state_interface name="position"/><state_interface name="velocity"/>
+      </joint>
+    </xacro:macro>
+    <xacro:wheel_interfaces name="left"/><xacro:wheel_interfaces name="right"/>
+    <xacro:macro name="caster_states" params="end">
+      <joint name="${end}_caster_swivel_joint"><state_interface name="position"/></joint>
+      <joint name="${end}_caster_wheel_joint"><state_interface name="position"/></joint>
+    </xacro:macro>
+    <xacro:caster_states end="front"/>
+    <xacro:caster_states end="rear"/>
+  </ros2_control>
+  <gazebo>
+    <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <parameters>$(arg controllers)</parameters>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>deck_lift_joint</joint_name><topic>/warehouse/lift/command</topic>
+      <p_gain>7200</p_gain><i_gain>9700</i_gain><d_gain>155</d_gain>
+      <i_min>-140</i_min><i_max>140</i_max><cmd_min>-270</cmd_min><cmd_max>300</cmd_max>
+    </plugin>
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <joint_name>deck_lift_joint</joint_name><topic>/warehouse/lift/state</topic>
+    </plugin>
+    <plugin filename="libwarehouse_latch.so" name="warehouse::LoadLatch"/>
+    <plugin filename="gz-sim-pose-publisher-system" name="gz::sim::systems::PosePublisher">
+      <publish_link_pose>false</publish_link_pose>
+      <publish_sensor_pose>false</publish_sensor_pose>
+      <publish_collision_pose>false</publish_collision_pose>
+      <publish_visual_pose>false</publish_visual_pose>
+      <publish_model_pose>true</publish_model_pose>
+      <use_pose_vector_msg>true</use_pose_vector_msg>
+      <update_frequency>20</update_frequency>
+    </plugin>
+  </gazebo>
+</robot>

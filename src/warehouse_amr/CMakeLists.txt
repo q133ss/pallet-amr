@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.16)
+project(warehouse_amr)
+
+find_package(ament_cmake REQUIRED)
+find_package(rosidl_default_generators REQUIRED)
+find_package(gz_sim_vendor REQUIRED)
+find_package(gz_plugin_vendor REQUIRED)
+find_package(gz-sim REQUIRED)
+find_package(gz-plugin REQUIRED COMPONENTS register)
+
+rosidl_generate_interfaces(${PROJECT_NAME} "action/Deliver.action")
+
+add_library(warehouse_latch SHARED systems/load_latch.cpp)
+target_compile_features(warehouse_latch PRIVATE cxx_std_17)
+target_link_libraries(warehouse_latch PRIVATE gz-sim::gz-sim gz-plugin::register)
+install(TARGETS warehouse_latch LIBRARY DESTINATION lib)
+install(DIRECTORY config launch rviz urdf DESTINATION share/${PROJECT_NAME})
+install(FILES scripts/scene.py DESTINATION share/${PROJECT_NAME})
+install(PROGRAMS scripts/dispatcher scripts/deliver scripts/record_demo DESTINATION lib/${PROJECT_NAME})
+ament_export_dependencies(rosidl_default_runtime)
+ament_package()
